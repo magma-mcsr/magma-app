@@ -112,7 +112,7 @@ impl Updates {
     }
 }
 
-/// Install the downloaded update. The installer replaces the app and starts it again.
+/// Install the downloaded update and start the new version (see `install`).
 pub fn install_ready(app: &AppHandle) -> Result<(), String> {
     if crate::packaged::is_packaged() {
         let found = app.state::<Updates>().store_ready.lock().expect("update lock").take();
@@ -124,7 +124,7 @@ pub fn install_ready(app: &AppHandle) -> Result<(), String> {
     }
     let ready = app.state::<Updates>().ready.lock().expect("update lock").take();
     let Some((update, bytes)) = ready else { return Err("no update ready".into()) };
-    install(&update, &bytes)
+    install(app, &update, &bytes)
 }
 
 /// "Update now" on the required-update notice: install as soon as the update is here.
@@ -137,7 +137,7 @@ pub fn install_now(app: &AppHandle) -> Result<(), String> {
     updates.install_requested.store(true, std::sync::atomic::Ordering::Relaxed);
     let ready = updates.ready.lock().expect("update lock").take();
     match ready {
-        Some((update, bytes)) => install(&update, &bytes),
+        Some((update, bytes)) => install(app, &update, &bytes),
         None => {
             // Still downloading (or not found yet): the update loop installs it next.
             updates.wake.notify_one();
@@ -157,9 +157,17 @@ pub fn clean_old_installers() {
     }
 }
 
-fn install(update: &Update, bytes: &[u8]) -> Result<(), String> {
+fn install(app: &AppHandle, update: &Update, bytes: &[u8]) -> Result<(), String> {
     log!("[update] installing {}", update.version);
-    update.install(bytes).map_err(|e| e.to_string())
+    update.install(bytes).map_err(|e| e.to_string())?;
+    // On Windows the installer closes the app and starts the new version. On Linux the
+    // AppImage file is replaced in place and the app keeps running, so start it again here
+    // (with the same arguments, so a start at login stays in the tray).
+    #[cfg(not(windows))]
+    app.request_restart();
+    #[cfg(windows)]
+    let _ = app;
+    Ok(())
 }
 
 async fn check_and_download(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
@@ -198,7 +206,7 @@ pub async fn run(app: AppHandle) {
         if required() && may_install_required() {
             let ready = updates.ready.lock().expect("update lock").take();
             if let Some((update, bytes)) = ready {
-                if let Err(e) = install(&update, &bytes) {
+                if let Err(e) = install(&app, &update, &bytes) {
                     log!("[update] install failed: {e}");
                 }
             }
@@ -208,7 +216,7 @@ pub async fn run(app: AppHandle) {
         if !has_ready {
             match check_and_download(&app).await {
                 Ok(Some((update, bytes))) if quiet || (required() && may_install_required()) => {
-                    if let Err(e) = install(&update, &bytes) {
+                    if let Err(e) = install(&app, &update, &bytes) {
                         log!("[update] install failed: {e}");
                     }
                 }

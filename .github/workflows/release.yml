@@ -1,5 +1,5 @@
-# Pushing a tag like v0.2.0 builds the signed update and installer, and creates a
-# draft GitHub Release with latest.json. Nothing reaches users until the draft is
+# Pushing a tag like v0.2.0 builds the signed updates, the Windows installer and the Linux
+# AppImage, and creates a draft GitHub Release with latest.json. Nothing reaches users until the draft is
 # published by hand. Installed apps check the latest published release for updates.
 name: release
 
@@ -13,6 +13,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    outputs:
+      release-id: ${{ steps.tauri.outputs.releaseId }}
     steps:
       - uses: actions/checkout@v7
 
@@ -56,10 +58,10 @@ jobs:
             cat <<'DOWNLOAD'
           ### Download
 
-          - Click `Magma-MCSR-Setup.exe` under Assets below, then run it.
-          - Windows only for now (Windows 10 and 11, 64-bit).
-          - If your browser says the file "isn't commonly downloaded", choose Keep (in Edge: click "...", then Keep).
-          - Windows may show "Windows protected your PC" because the installer is not code-signed yet. Click "More info", then "Run anyway".
+          - Windows 10 and 11 (64-bit): click `Magma-MCSR-Setup.exe` under Assets below, then run it.
+            - If your browser says the file "isn't commonly downloaded", choose Keep (in Edge: click "...", then Keep).
+            - Windows may show "Windows protected your PC" because the installer is not code-signed yet. Click "More info", then "Run anyway".
+          - Linux (64-bit): download `Magma-MCSR-x86_64.AppImage`, make it executable (`chmod +x Magma-MCSR-x86_64.AppImage`, or tick "Allow executing file as program" in its properties), then open it.
           - After that, the app updates itself.
 
           ### What's in this version
@@ -113,3 +115,57 @@ jobs:
           name: magma-mcsr-msix
           path: target/msix/magma-mcsr.msix
           if-no-files-found: error
+
+  # Runs after the Windows job, which creates the draft release, so both upload to the same one.
+  # tauri-action adds the Linux entry to the latest.json already there.
+  linux:
+    needs: windows
+    # The oldest supported Ubuntu runner, so the AppImage also runs on older systems.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          args: --bundles appimage --config src-tauri/tauri.release.conf.json
+          releaseId: ${{ needs.windows.outputs.release-id }}
+          uploadUpdaterJson: true
+
+      # Same AppImage under a name that never changes, for
+      # releases/latest/download/Magma-MCSR-x86_64.AppImage.
+      - name: Upload AppImage with a stable name
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.windows.outputs.release-id }}
+        run: |
+          appimage=$(ls target/release/bundle/appimage/*.AppImage)
+          curl --fail -sS -X POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @"$appimage" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=Magma-MCSR-x86_64.AppImage" \
+            > /dev/null

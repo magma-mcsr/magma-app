@@ -74,6 +74,11 @@ jobs:
 
       - name: Build AppImage
         working-directory: app
+        env:
+          # Use the system's own GnuTLS and the libraries it needs. Ubuntu's copy only looks for
+          # certificates where Debian and Ubuntu keep them, so on Fedora and openSUSE every HTTPS page
+          # failed. All five go together: they only work with matching versions of each other.
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libgnutls.so*;libnettle.so*;libhogweed.so*;libtasn1.so*;libp11-kit.so*"
         run: npx tauri build --bundles appimage
 
       - uses: actions/upload-artifact@v7

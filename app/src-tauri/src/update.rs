@@ -123,8 +123,8 @@ pub fn install_ready(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let ready = app.state::<Updates>().ready.lock().expect("update lock").take();
-    let Some((update, bytes)) = ready else { return Err("no update ready".into()) };
-    install(app, &update, &bytes)
+    let Some(ready) = ready else { return Err("no update ready".into()) };
+    install_or_explain(app, ready)
 }
 
 /// "Update now" on the required-update notice: install as soon as the update is here.
@@ -137,7 +137,7 @@ pub fn install_now(app: &AppHandle) -> Result<(), String> {
     updates.install_requested.store(true, std::sync::atomic::Ordering::Relaxed);
     let ready = updates.ready.lock().expect("update lock").take();
     match ready {
-        Some((update, bytes)) => install(app, &update, &bytes),
+        Some(ready) => install_or_explain(app, ready),
         None => {
             // Still downloading (or not found yet): the update loop installs it next.
             updates.wake.notify_one();
@@ -168,6 +168,41 @@ fn install(app: &AppHandle, update: &Update, bytes: &[u8]) -> Result<(), String>
     #[cfg(windows)]
     let _ = app;
     Ok(())
+}
+
+/// Keep a downloaded update and offer it in the title bar.
+fn offer(app: &AppHandle, ready: (Update, Vec<u8>)) {
+    let updates = app.state::<Updates>();
+    *updates.ready.lock().expect("update lock") = Some(ready);
+    let _ = app.emit_to(TITLEBAR_LABEL, "update-status", updates.status());
+}
+
+/// Install with nobody looking. If it fails, the update stays ready for the title bar.
+fn install_quietly(app: &AppHandle, ready: (Update, Vec<u8>)) {
+    if let Err(e) = install(app, &ready.0, &ready.1) {
+        log!("[update] install failed: {e}");
+        offer(app, ready);
+    }
+}
+
+/// Install because the user pressed the button. If it fails, say why (otherwise nothing would seem
+/// to happen) and keep the update ready, so the button can be pressed again.
+fn install_or_explain(app: &AppHandle, ready: (Update, Vec<u8>)) -> Result<(), String> {
+    let Err(e) = install(app, &ready.0, &ready.1) else { return Ok(()) };
+    log!("[update] install failed: {e}");
+    offer(app, ready);
+    app.state::<Updates>().install_requested.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mut message = format!("Magma MCSR could not install the update: {e}.");
+    // An AppImage replaces its own file, which fails in a folder the user cannot write to.
+    if let Some(file) = std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux")) {
+        message += &format!(
+            "\n\nThe update replaces this file:\n{}\n\nIf you cannot write to its folder, move the file to a folder of your own, such as Downloads. Then log out and back in, and open it from there.",
+            file.to_string_lossy()
+        );
+    }
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    app.dialog().message(message).title("Magma MCSR").kind(MessageDialogKind::Error).show(|_| {});
+    Err(e)
 }
 
 async fn check_and_download(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, String> {
@@ -205,25 +240,20 @@ pub async fn run(app: AppHandle) {
         // Already downloaded and now required: no need to download again.
         if required() && may_install_required() {
             let ready = updates.ready.lock().expect("update lock").take();
-            if let Some((update, bytes)) = ready {
-                if let Err(e) = install(&app, &update, &bytes) {
-                    log!("[update] install failed: {e}");
-                }
+            if let Some(ready) = ready {
+                install_quietly(&app, ready);
             }
         }
 
         let has_ready = updates.ready.lock().expect("update lock").is_some();
         if !has_ready {
             match check_and_download(&app).await {
-                Ok(Some((update, bytes))) if quiet || (required() && may_install_required()) => {
-                    if let Err(e) = install(&app, &update, &bytes) {
-                        log!("[update] install failed: {e}");
-                    }
+                // "Update now" was pressed on the notice while this was downloading.
+                Ok(Some(ready)) if updates.install_requested.load(std::sync::atomic::Ordering::Relaxed) => {
+                    let _ = install_or_explain(&app, ready);
                 }
-                Ok(Some(ready)) => {
-                    *updates.ready.lock().expect("update lock") = Some(ready);
-                    let _ = app.emit_to(TITLEBAR_LABEL, "update-status", updates.status());
-                }
+                Ok(Some(ready)) if quiet || (required() && may_install_required()) => install_quietly(&app, ready),
+                Ok(Some(ready)) => offer(&app, ready),
                 Ok(None) => {}
                 Err(e) => log!("[update] check failed: {e}"),
             }

@@ -47,6 +47,22 @@ mod imp {
         Some(Placement(original))
     }
 
+    /// Where a maximized window goes when it is restored: position and size on the screen.
+    pub fn normal_rect(window: &tauri::Window) -> Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)> {
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if unsafe { GetWindowPlacement(hwnd(window)?, &mut placement) } == 0 {
+            return None;
+        }
+        // From workspace to screen coordinates, see expand_normal.
+        let primary = monitor_info(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) })?;
+        let (dx, dy) = (primary.rcWork.left - primary.rcMonitor.left, primary.rcWork.top - primary.rcMonitor.top);
+        let r = placement.rcNormalPosition;
+        Some((
+            tauri::PhysicalPosition::new(r.left + dx, r.top + dy),
+            tauri::PhysicalSize::new((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32),
+        ))
+    }
+
     /// Put back a placement saved by [`expand_normal`].
     pub fn restore(window: &tauri::Window, placement: &Placement) {
         if let Some(hwnd) = hwnd(window) {

@@ -69,6 +69,7 @@ struct Remembered {
     /// Last page on the Magma website.
     url: Option<String>,
     position: Option<PhysicalPosition<i32>>,
+    /// The normal (not maximized) size. On Windows of the whole window, elsewhere of its inside.
     size: Option<PhysicalSize<u32>>,
     maximized: bool,
 }
@@ -104,11 +105,14 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
         .title("Magma MCSR")
         .inner_size(1280.0, 800.0)
         .min_inner_size(480.0, 500.0)
+        // Never larger than the screen: at 200% scaling 1280x800 can be, which would put the
+        // title bar's buttons out of reach.
+        .prevent_overflow()
         .decorations(false)
         .visible(false)
         .build()?;
     if let Some(size) = remembered.size {
-        let _ = window.set_size(size);
+        restore_size(&window, size);
     }
     if let Some(position) = remembered.position.filter(|p| on_a_monitor(app, *p)) {
         let _ = window.set_position(position);
@@ -184,11 +188,9 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
             handle.state::<PanelState>().0.store(false, Ordering::Relaxed);
             #[cfg(target_os = "linux")]
             {
-                let store = handle.state::<Store>();
-                let settings = store.get();
+                let settings = handle.state::<Store>().get();
                 if settings.run_in_tray && !settings.tray_notice_shown {
-                    crate::notify::still_running();
-                    let _ = store.update(|s| s.tray_notice_shown = true);
+                    crate::notify::still_running(&handle);
                 }
             }
         }
@@ -216,8 +218,36 @@ fn remember_geometry(app: &AppHandle, window: &Window) {
     m.maximized = window.is_maximized().unwrap_or(false);
     // A maximized or minimized window reports the wrong size; keep the last normal one.
     if !m.maximized && !window.is_minimized().unwrap_or(false) {
-        m.size = window.inner_size().ok();
+        #[cfg(windows)]
+        let size = window.outer_size();
+        #[cfg(not(windows))]
+        let size = window.inner_size();
+        m.size = size.ok();
         m.position = window.outer_position().ok();
+    }
+    // Windows knows the size a maximized window goes back to.
+    #[cfg(windows)]
+    if m.maximized {
+        if let Some((position, size)) = crate::placement::normal_rect(window) {
+            m.size = Some(size);
+            m.position = Some(position);
+        }
+    }
+}
+
+/// Give the window the size it had. On Windows, setting a size on a window without decorations
+/// comes out slightly larger than asked, so it would grow every time it is reopened: see how
+/// far off the first try is and take that off.
+fn restore_size(window: &Window, size: PhysicalSize<u32>) {
+    let _ = window.set_size(size);
+    #[cfg(windows)]
+    if let Ok(got) = window.outer_size() {
+        if got != size {
+            let _ = window.set_size(PhysicalSize::new(
+                (2 * size.width).saturating_sub(got.width),
+                (2 * size.height).saturating_sub(got.height),
+            ));
+        }
     }
 }
 
@@ -361,8 +391,6 @@ fn navigation_handler(app: AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + '
     }
 }
 
-/// Title bar on top, website below, panel over the website's right edge.
-/// While a video on the website is fullscreen, the website fills the whole window.
 /// Set a webview's position and size in physical pixels. Linux needs its own placing (see
 /// linux_layout.rs); elsewhere Tauri's calls do it.
 fn place(webview: &Webview, x: i32, y: i32, size: PhysicalSize<u32>, scale: f64) {
@@ -377,6 +405,8 @@ fn place(webview: &Webview, x: i32, y: i32, size: PhysicalSize<u32>, scale: f64)
     let _ = scale;
 }
 
+/// Title bar on top, website below, panel over the website's right edge.
+/// While a video on the website is fullscreen, the website fills the whole window.
 fn layout(app: &AppHandle, window: &Window) {
     // A minimized window reports no usable size; it is laid out again when restored.
     if window.is_minimized().unwrap_or(false) {

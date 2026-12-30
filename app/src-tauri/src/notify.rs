@@ -67,15 +67,21 @@ pub fn analysis_ready(app: &AppHandle, nickname: &str, match_id: i64, season: Op
 /// Plain GNOME (Fedora, for one) shows no tray icon, so without this the app would seem gone.
 /// Opening the app again shows the window (single instance, see lib.rs).
 #[cfg(target_os = "linux")]
-pub fn still_running() {
-    std::thread::spawn(|| {
+pub fn still_running(app: &AppHandle) {
+    use tauri::Manager;
+    let app = app.clone();
+    std::thread::spawn(move || {
         let shown = notify_rust::Notification::new()
             .appname("Magma MCSR")
             .summary("Magma MCSR is still running")
             .body("Your replays keep syncing in the background. To see the window again, open Magma MCSR again. To quit, use the tray icon, or turn off \"Keep running in the tray\" in Settings and close the window.")
             .show();
-        if let Err(e) = shown {
-            log!("[notify] {e}");
+        match shown {
+            // Only once it was really shown; without a notification service, try again next time.
+            Ok(_) => {
+                let _ = app.state::<crate::settings::Store>().update(|s| s.tray_notice_shown = true);
+            }
+            Err(e) => log!("[notify] {e}"),
         }
     });
 }

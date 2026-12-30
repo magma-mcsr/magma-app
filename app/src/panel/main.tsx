@@ -726,7 +726,13 @@ function Panel({ init }: { init: Init }) {
         <div className="setting">
           <span>
             Keep running in the tray{" "}
-            <InfoTip text="Closing the window keeps replay sync running in the background. Quit from the tray icon." />
+            <InfoTip
+              text={
+                ON_WINDOWS
+                  ? "Closing the window keeps replay sync running in the background. Quit from the tray icon."
+                  : "Closing the window keeps replay sync running in the background. Open the app again to get the window back. To quit, use the tray icon, or turn this off and close the window."
+              }
+            />
           </span>
           <Toggle label="Keep running in the tray" checked={settings.runInTray} onChange={(v) => set("set_run_in_tray", { enabled: v })} />
         </div>

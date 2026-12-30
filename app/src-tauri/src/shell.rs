@@ -182,6 +182,15 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
                 remember_geometry(&handle, &w);
             }
             handle.state::<PanelState>().0.store(false, Ordering::Relaxed);
+            #[cfg(target_os = "linux")]
+            {
+                let store = handle.state::<Store>();
+                let settings = store.get();
+                if settings.run_in_tray && !settings.tray_notice_shown {
+                    crate::notify::still_running();
+                    let _ = store.update(|s| s.tray_notice_shown = true);
+                }
+            }
         }
         _ => {}
     });

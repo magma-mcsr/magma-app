@@ -49,6 +49,9 @@ pub struct Settings {
     pub install_id: Option<String>,
     /// This build said once that the Microsoft Store build is installed too (see lib.rs).
     pub store_build_notice_shown: bool,
+    /// Linux: said once, on the first close to the tray, that the app keeps running (some
+    /// desktops show no tray icon, see notify.rs).
+    pub tray_notice_shown: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +75,7 @@ impl Default for Settings {
             share_stats: true,
             install_id: None,
             store_build_notice_shown: false,
+            tray_notice_shown: false,
         }
     }
 }

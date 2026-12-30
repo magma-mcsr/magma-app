@@ -251,19 +251,32 @@ fn new_window_handler(app: AppHandle) -> impl Fn(tauri::Url, tauri::webview::New
     }
 }
 
-/// The website's user agent: exactly what Edge sends (Google sign-in and other sites
-/// expect a normal browser), plus `MagmaApp/<version>` so Magma can tell app visits apart.
+/// The website's user agent: exactly what Edge sends on Windows, or a WebKitGTK browser on
+/// Linux (Google sign-in and other sites expect a normal browser), plus `MagmaApp/<version>`
+/// so Magma can tell app visits apart.
 fn site_user_agent() -> String {
-    let major = tauri::webview_version()
-        .ok()
-        .and_then(|v| v.split('.').next().map(str::to_owned))
-        .filter(|m| m.parse::<u32>().is_ok())
-        .unwrap_or_else(|| "140".into());
-    format!(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
-         Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0 MagmaApp/{}",
+    // Linux shows the website with WebKitGTK, not WebView2: say so in the format WebKitGTK
+    // browsers use (GNOME Web), or the site would see "Chrome 2 on Windows" (webview_version()
+    // is the WebKitGTK version there).
+    #[cfg(target_os = "linux")]
+    return format!(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 \
+         Safari/605.1.15 MagmaApp/{}",
         env!("CARGO_PKG_VERSION")
-    )
+    );
+    #[cfg(not(target_os = "linux"))]
+    {
+        let major = tauri::webview_version()
+            .ok()
+            .and_then(|v| v.split('.').next().map(str::to_owned))
+            .filter(|m| m.parse::<u32>().is_ok())
+            .unwrap_or_else(|| "140".into());
+        format!(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/{major}.0.0.0 Safari/537.36 Edg/{major}.0.0.0 MagmaApp/{}",
+            env!("CARGO_PKG_VERSION")
+        )
+    }
 }
 
 /// Runs in the website: remembers only where the user last pressed, so a download can

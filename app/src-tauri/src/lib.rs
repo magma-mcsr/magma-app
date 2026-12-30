@@ -2,6 +2,8 @@
 mod log;
 mod autostart;
 mod game;
+#[cfg(target_os = "linux")]
+mod linux_layout;
 mod mcsr;
 mod network;
 mod notify;

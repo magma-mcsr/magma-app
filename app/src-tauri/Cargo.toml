@@ -33,6 +33,13 @@ tauri-plugin-single-instance = "2"
 getrandom = "0.3"
 
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Desktop notifications through the freedesktop notification service (notify.rs).
+notify-rust = "4"
+# Placing the window's webviews (linux_layout.rs). Same versions as Tauri uses.
+gtk = "0.18"
+webkit2gtk = "2.0"
+
 [target.'cfg(windows)'.dependencies]
 # The MSIX package: how it was started, its startup task and its Store updates (packaged.rs,
 # autostart.rs, update.rs).

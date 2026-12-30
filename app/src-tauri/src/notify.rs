@@ -1,4 +1,4 @@
-//! A Windows notification when a match the first listed player just finished is analyzed.
+//! A desktop notification when a match the first listed player just finished is analyzed.
 //! Only those matches: with many players listed, anything else would notify all the time.
 //! Clicking it opens the app on that match.
 
@@ -34,6 +34,31 @@ pub fn analysis_ready(app: &AppHandle, nickname: &str, match_id: i64, season: Op
             log!("[notify] {e}");
         }
     }
-    #[cfg(not(windows))]
+    // Linux: the freedesktop notification service that desktop environments provide. Waiting for
+    // the click blocks, so it waits on its own thread.
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let nickname = nickname.to_owned();
+        let summary = summary.to_owned();
+        std::thread::spawn(move || {
+            let shown = notify_rust::Notification::new()
+                .appname("Magma MCSR")
+                .summary("Analysis ready")
+                .body(&format!("{summary}\nClick to open it on Magma"))
+                .action("default", "Open")
+                .show();
+            match shown {
+                Ok(notification) => notification.wait_for_action(|action| {
+                    if action == "default" {
+                        let app = handle.clone();
+                        let _ = handle.run_on_main_thread(move || crate::shell::show_match(&app, &nickname, match_id, season));
+                    }
+                }),
+                Err(e) => log!("[notify] {e}"),
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = (app, nickname, match_id, season, summary);
 }

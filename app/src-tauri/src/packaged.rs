@@ -33,6 +33,7 @@ pub fn is_packaged() -> bool {
 }
 
 /// The name Windows knows this packaged app by, for notifications.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn app_user_model_id() -> Option<String> {
     #[cfg(windows)]
     {

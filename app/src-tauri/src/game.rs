@@ -24,10 +24,14 @@ const LOG_HEAD_BYTES: u64 = 256 * 1024;
 /// How many logs per instance to look at, newest first.
 const LOGS_PER_INSTANCE: usize = 6;
 
-/// Files that mark a portable launcher folder.
-const LAUNCHER_MARKS: [&str; 4] = ["MultiMC.exe", "multimc.cfg", "prismlauncher.exe", "prismlauncher.cfg"];
+/// Files that mark a portable launcher folder (Windows programs end in .exe, Linux ones don't).
+const LAUNCHER_MARKS: [&str; 6] = ["MultiMC.exe", "MultiMC", "multimc.cfg", "prismlauncher.exe", "prismlauncher", "prismlauncher.cfg"];
 
-/// Where to look: %APPDATA%, the home folder, and the drive roots. Development builds can point all
+/// Prism Launcher installed from Flathub keeps its data inside the Flatpak sandbox folder.
+const PRISM_FLATPAK: &str = ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher";
+
+/// Where to look: the app data folder (%APPDATA% on Windows, ~/.local/share on Linux), the home
+/// folder, and the drive roots (Windows only). Development builds can point all
 /// of it at one test folder with MAGMA_GAME_ROOT (no drive roots then), to try a computer with or
 /// without the game.
 pub struct Roots {
@@ -42,7 +46,11 @@ pub fn roots(app: &AppHandle) -> Roots {
         let root = PathBuf::from(root);
         return Roots { roaming: Some(root.clone()), home: Some(root), drives: Vec::new() };
     }
-    let drives = ('C'..='H').map(|d| PathBuf::from(format!("{d}:\\"))).filter(|p| p.is_dir()).collect();
+    let drives = if cfg!(windows) {
+        ('C'..='H').map(|d| PathBuf::from(format!("{d}:\\"))).filter(|p| p.is_dir()).collect()
+    } else {
+        Vec::new()
+    };
     Roots { roaming: app.path().data_dir().ok(), home: app.path().home_dir().ok(), drives }
 }
 
@@ -96,6 +104,9 @@ pub fn instances(roaming: Option<&Path>, home: Option<&Path>, drives: &[PathBuf]
     }
     if let Some(h) = home {
         add_instances(&mut candidates, h.join("curseforge").join("minecraft").join("Instances"), &[""]);
+        add_instances(&mut candidates, h.join(PRISM_FLATPAK).join("instances"), &["minecraft", ".minecraft"]);
+        // The official launcher's folder on Linux is in the home folder, not the data folder.
+        candidates.push(h.join(".minecraft"));
     }
     for launcher in portable_launchers(home, drives) {
         add_instances(&mut candidates, launcher.join("instances"), &["minecraft", ".minecraft"]);
@@ -230,6 +241,19 @@ mod tests {
         assert!(instances(None, Some(&other), &[]).is_empty());
         let _ = std::fs::remove_dir_all(&drive);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn finds_flatpak_prism_and_home_minecraft() {
+        let root = fake_root("linux");
+        let flatpak = root.join(PRISM_FLATPAK).join("instances").join("Ranked").join("minecraft");
+        std::fs::create_dir_all(flatpak.join("mcsrranked")).unwrap();
+        std::fs::create_dir_all(root.join(".minecraft").join("mcsrranked")).unwrap();
+        let found = instances(None, Some(&root), &[]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|d| d.ends_with("Ranked/minecraft")));
+        assert!(found.iter().any(|d| d.ends_with(".minecraft")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

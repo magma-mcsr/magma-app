@@ -119,7 +119,7 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
 
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let content_h = (size.height - TITLEBAR_HEIGHT).max(0.0);
-    window.add_child(
+    let bar = window.add_child(
         WebviewBuilder::new(TITLEBAR_LABEL, WebviewUrl::App("titlebar.html".into())),
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(size.width, TITLEBAR_HEIGHT),
@@ -149,6 +149,12 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
         LogicalSize::new(size.width, content_h),
     )?;
     panel.hide()?;
+    #[cfg(target_os = "linux")]
+    for webview in [&bar, &site, &panel] {
+        crate::linux_layout::adopt(webview);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = &bar;
 
     let handle = app.clone();
     window.on_window_event(move |event| match event {
@@ -335,6 +341,20 @@ fn navigation_handler(app: AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + '
 
 /// Title bar on top, website below, panel over the website's right edge.
 /// While a video on the website is fullscreen, the website fills the whole window.
+/// Set a webview's position and size in physical pixels. Linux needs its own placing (see
+/// linux_layout.rs); elsewhere Tauri's calls do it.
+fn place(webview: &Webview, x: i32, y: i32, size: PhysicalSize<u32>, scale: f64) {
+    let _ = webview.set_position(PhysicalPosition::new(x, y));
+    let _ = webview.set_size(size);
+    #[cfg(target_os = "linux")]
+    {
+        let logical = |v: f64| (v / scale).round() as i32;
+        crate::linux_layout::place(webview, logical(x as f64), logical(y as f64), logical(size.width as f64), logical(size.height as f64));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = scale;
+}
+
 fn layout(app: &AppHandle, window: &Window) {
     // A minimized window reports no usable size; it is laid out again when restored.
     if window.is_minimized().unwrap_or(false) {
@@ -349,8 +369,7 @@ fn layout(app: &AppHandle, window: &Window) {
         }
         for label in [SITE_LABEL, NOTICE_LABEL] {
             if let Some(w) = app.get_webview(label) {
-                let _ = w.set_position(PhysicalPosition::new(0, 0));
-                let _ = w.set_size(size);
+                place(&w, 0, 0, size, scale);
             }
         }
         return;
@@ -366,23 +385,19 @@ fn layout(app: &AppHandle, window: &Window) {
     let bar_h = ((TITLEBAR_HEIGHT * scale).round() as u32).min(size.height);
     let content_h = size.height - bar_h;
     if let Some(bar) = app.get_webview(TITLEBAR_LABEL) {
-        let _ = bar.set_position(PhysicalPosition::new(0, 0));
-        let _ = bar.set_size(PhysicalSize::new(size.width, bar_h));
+        place(&bar, 0, 0, PhysicalSize::new(size.width, bar_h), scale);
     }
     if let Some(site) = app.get_webview(SITE_LABEL) {
-        let _ = site.set_position(PhysicalPosition::new(0, bar_h as i32));
-        let _ = site.set_size(PhysicalSize::new(size.width, content_h));
+        place(&site, 0, bar_h as i32, PhysicalSize::new(size.width, content_h), scale);
     }
     // A notice covers the website, so it is hidden while the app is the view.
     let app_view = app.state::<PanelState>().0.load(Ordering::Relaxed);
     if let Some(notice) = app.get_webview(NOTICE_LABEL) {
-        let _ = notice.set_position(PhysicalPosition::new(0, bar_h as i32));
-        let _ = notice.set_size(PhysicalSize::new(size.width, content_h));
+        place(&notice, 0, bar_h as i32, PhysicalSize::new(size.width, content_h), scale);
         let _ = if app_view { notice.hide() } else { notice.show() };
     }
     if let Some(panel) = app.get_webview(PANEL_LABEL) {
-        let _ = panel.set_position(PhysicalPosition::new(0, bar_h as i32));
-        let _ = panel.set_size(PhysicalSize::new(size.width, content_h));
+        place(&panel, 0, bar_h as i32, PhysicalSize::new(size.width, content_h), scale);
     }
 }
 
@@ -408,9 +423,15 @@ pub fn show_notice(app: &AppHandle, notice: Notice) {
             .disable_drag_drop_handler()
             // Same dark as the page, so it does not flash white while loading.
             .background_color(tauri::window::Color(11, 11, 13, 255));
-        if let Err(e) = window.add_child(builder, LogicalPosition::new(0.0, TITLEBAR_HEIGHT), LogicalSize::new(100.0, 100.0)) {
-            log!("[shell] could not show the update notice: {e}");
-            return;
+        match window.add_child(builder, LogicalPosition::new(0.0, TITLEBAR_HEIGHT), LogicalSize::new(100.0, 100.0)) {
+            #[cfg(target_os = "linux")]
+            Ok(notice) => crate::linux_layout::adopt(&notice),
+            #[cfg(not(target_os = "linux"))]
+            Ok(_) => {}
+            Err(e) => {
+                log!("[shell] could not show the update notice: {e}");
+                return;
+            }
         }
     }
     set_panel(app, false);
@@ -569,7 +590,9 @@ fn watch_location(app: AppHandle, site: Webview) {
                 let _ = app.run_on_main_thread(move || {
                     let Some(w) = handle.get_window("main") else { return };
                     let mut saved = saved.lock().expect("placement");
-                    if fullscreen && w.is_maximized().unwrap_or(false) {
+                    // Only Windows needs this; other window managers take a maximized window
+                    // fullscreen and back on their own.
+                    if cfg!(windows) && fullscreen && w.is_maximized().unwrap_or(false) {
                         // Un-maximize to a monitor-sized window first, so nothing visibly moves.
                         *saved = crate::placement::expand_normal(&w);
                         let _ = w.set_fullscreen(false);

@@ -1,5 +1,6 @@
 //! Windows window placement, used so a maximized window can go fullscreen and come
-//! back without visibly shrinking in between.
+//! back without visibly shrinking in between. Other systems' window managers handle a
+//! maximized window going fullscreen themselves, so there this does nothing.
 
 #[cfg(windows)]
 mod imp {
@@ -54,5 +55,17 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(windows))]
+mod imp {
+    /// Nothing to remember outside Windows.
+    #[derive(Clone, Copy)]
+    pub struct Placement;
+
+    pub fn expand_normal(_window: &tauri::Window) -> Option<Placement> {
+        None
+    }
+
+    pub fn restore(_window: &tauri::Window, _placement: &Placement) {}
+}
+
 pub use imp::*;

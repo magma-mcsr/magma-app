@@ -147,7 +147,7 @@ listen<string | null>("notice", ({ payload }) => showNotice(payload));
 // Swap the maximize icon for a restore icon while the window is maximized.
 listen<boolean>("window-maximized", ({ payload }) => {
   document.getElementById("maximize")!.classList.toggle("maximized", payload);
-});
+}).then(() => run("ready"));
 
 const section = document.getElementById("section")!;
 listen<{ path: string; external: boolean; host: string }>("site-location", ({ payload }) => {

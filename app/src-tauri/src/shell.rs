@@ -111,13 +111,13 @@ fn open_main(app: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .visible(false)
         .build()?;
-    if let Some(size) = remembered.size {
-        restore_size(&window, size);
-    }
-    if let Some(position) = remembered.position.filter(|p| on_a_monitor(app, *p)) {
-        let _ = window.set_position(position);
-    }
+    let position = remembered.position.filter(|p| on_a_monitor(app, *p));
+    restore_geometry(&window, position, remembered.size);
     if remembered.maximized {
+        #[cfg(windows)]
+        if let (Some(position), Some(size)) = (position, remembered.size) {
+            crate::placement::set_normal_rect(&window, position, size);
+        }
         let _ = window.maximize();
     }
 
@@ -235,18 +235,22 @@ fn remember_geometry(app: &AppHandle, window: &Window) {
     }
 }
 
-/// Give the window the size it had. On Windows, setting a size on a window without decorations
-/// comes out slightly larger than asked, so it would grow every time it is reopened: see how
-/// far off the first try is and take that off.
-fn restore_size(window: &Window, size: PhysicalSize<u32>) {
-    let _ = window.set_size(size);
+/// Give the window the size and position it had. Both are of the whole window on Windows, set
+/// directly: Tauri's calls count a title bar this window does not have, and return before the
+/// change is made, so maximizing right after them would lose it.
+fn restore_geometry(window: &Window, position: Option<PhysicalPosition<i32>>, size: Option<PhysicalSize<u32>>) {
     #[cfg(windows)]
-    if let Ok(got) = window.outer_size() {
-        if got != size {
-            let _ = window.set_size(PhysicalSize::new(
-                (2 * size.width).saturating_sub(got.width),
-                (2 * size.height).saturating_sub(got.height),
-            ));
+    match size {
+        Some(size) => crate::placement::set_outer_rect(window, position, size),
+        None => crate::placement::fit_work_area(window),
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(size) = size {
+            let _ = window.set_size(size);
+        }
+        if let Some(position) = position {
+            let _ = window.set_position(position);
         }
     }
 }
@@ -709,6 +713,8 @@ pub fn titlebar(webview: Webview, action: &str) -> Result<(), String> {
         }
     }
     let result = match action {
+        // The title bar has loaded. A window reopened maximized was so before it could listen.
+        "ready" => app.emit_to(TITLEBAR_LABEL, "window-maximized", window.is_maximized().unwrap_or(false)),
         "back" => site()?.eval("history.back()"),
         "forward" => site()?.eval("history.forward()"),
         "reload" => site()?.eval("location.reload()"),

@@ -9,7 +9,10 @@ mod imp {
         GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         MONITOR_DEFAULTTOPRIMARY,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, SetWindowPlacement, WINDOWPLACEMENT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, GetWindowRect, SetWindowPlacement, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+        SW_HIDE, WINDOWPLACEMENT,
+    };
 
     /// A window's placement (maximized or not, and its normal size and position).
     #[derive(Clone, Copy)]
@@ -61,6 +64,58 @@ mod imp {
             tauri::PhysicalPosition::new(r.left + dx, r.top + dy),
             tauri::PhysicalSize::new((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32),
         ))
+    }
+
+    fn outer_rect(hwnd: HWND) -> Option<RECT> {
+        let mut r = RECT::default();
+        (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then_some(r)
+    }
+
+    /// Set the size, and the position if there is one, of the whole window. Done when it returns.
+    pub fn set_outer_rect(window: &tauri::Window, position: Option<tauri::PhysicalPosition<i32>>, size: tauri::PhysicalSize<u32>) {
+        let Some(hwnd) = hwnd(window) else { return };
+        let (x, y) = position.map_or((0, 0), |p| (p.x, p.y));
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | if position.is_none() { SWP_NOMOVE } else { 0 };
+        // Twice at most: moving to a monitor with another scale makes the window resize itself.
+        for _ in 0..2 {
+            unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, size.width as i32, size.height as i32, flags) };
+            if outer_rect(hwnd).is_some_and(|r| r.right - r.left == size.width as i32 && r.bottom - r.top == size.height as i32) {
+                break;
+            }
+        }
+    }
+
+    /// Tell Windows where a window goes when it stops being maximized. Needed for a window that is
+    /// maximized before it is first shown: Windows only notes its normal size when it sees the
+    /// window being maximized, and otherwise uses the size it was created with.
+    pub fn set_normal_rect(window: &tauri::Window, position: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) {
+        let Some(hwnd) = hwnd(window) else { return };
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0 {
+            return;
+        }
+        // From screen to workspace coordinates, the opposite of normal_rect.
+        let Some(primary) = monitor_info(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }) else { return };
+        let left = position.x - (primary.rcWork.left - primary.rcMonitor.left);
+        let top = position.y - (primary.rcWork.top - primary.rcMonitor.top);
+        placement.rcNormalPosition = RECT { left, top, right: left + size.width as i32, bottom: top + size.height as i32 };
+        // The window is not shown yet; keep it that way.
+        placement.showCmd = SW_HIDE as u32;
+        unsafe { SetWindowPlacement(hwnd, &placement) };
+    }
+
+    /// Shrink and move a new window that does not fit between the screen's edges and the taskbar.
+    pub fn fit_work_area(window: &tauri::Window) {
+        let Some(hwnd) = hwnd(window) else { return };
+        let Some(info) = monitor_info(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }) else { return };
+        let (Some(r), work) = (outer_rect(hwnd), info.rcWork) else { return };
+        let width = (r.right - r.left).min(work.right - work.left);
+        let height = (r.bottom - r.top).min(work.bottom - work.top);
+        let x = r.left.clamp(work.left, work.right - width);
+        let y = r.top.clamp(work.top, work.bottom - height);
+        if (x, y, width, height) != (r.left, r.top, r.right - r.left, r.bottom - r.top) {
+            set_outer_rect(window, Some(tauri::PhysicalPosition::new(x, y)), tauri::PhysicalSize::new(width as u32, height as u32));
+        }
     }
 
     /// Put back a placement saved by [`expand_normal`].

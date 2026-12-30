@@ -3,6 +3,13 @@
 What changed in each version of the Magma MCSR app. The app shows the section for its own
 version after an update, and each GitHub release uses the same text.
 
+## 0.3.0
+
+- The window keeps its size when you close it to the tray and open it again. Before, it grew a
+  little every time, and a maximized window forgot the size it had before.
+- On a small or strongly scaled screen, the window no longer opens larger than the screen.
+- The app now also runs on Linux. The AppImage is on the app's GitHub releases page.
+
 ## 0.2.4
 
 - The app keeps a log of what held sync up (download limits, network and server errors) in

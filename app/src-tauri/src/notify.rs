@@ -71,10 +71,13 @@ pub fn still_running(app: &AppHandle) {
     use tauri::Manager;
     let app = app.clone();
     std::thread::spawn(move || {
+        // Once the window is gone: GNOME may not show a banner for the app that has the focus.
+        std::thread::sleep(std::time::Duration::from_secs(1));
         let shown = notify_rust::Notification::new()
             .appname("Magma MCSR")
             .summary("Magma MCSR is still running")
-            .body("Your replays keep syncing in the background. To see the window again, open Magma MCSR again. To quit, use the tray icon, or turn off \"Keep running in the tray\" in Settings and close the window.")
+            // GNOME's banner shows only the first line, so how to get the window back comes first.
+            .body("Open Magma MCSR again to see the window. Your replays keep syncing in the background. To quit, use the tray icon, or turn off \"Keep running in the tray\" in Settings and close the window.")
             .show();
         match shown {
             // Only once it was really shown; without a notification service, try again next time.

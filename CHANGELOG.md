@@ -8,6 +8,7 @@ version after an update, and each GitHub release uses the same text.
 - The window keeps its size when you close it to the tray and open it again. Before, it grew a
   little every time, and a maximized window forgot the size it had before.
 - On a small or strongly scaled screen, the window no longer opens larger than the screen.
+- In a narrow window, the minimize and close buttons no longer slide out of the title bar.
 - The app now also runs on Linux. The AppImage is on the app's GitHub releases page.
 
 ## 0.2.4

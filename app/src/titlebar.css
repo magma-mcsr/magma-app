@@ -88,10 +88,46 @@ button {
   color: #fafafa;
 }
 
+/* In a narrow window this gives way first; the buttons never do */
 .section {
+  flex: 0 1 auto;
+  min-width: 0;
   padding-left: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: #a1a1a1;
   white-space: nowrap;
+}
+
+.brand,
+.tabs,
+.nav,
+.download .dot,
+.update,
+.icon,
+.window {
+  flex: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .brand span,
+  .download-label,
+  .download-name {
+    display: none;
+  }
+
+  .brand {
+    padding-right: 6px;
+  }
+}
+
+/* With an update waiting, the narrowest window has no room for the page buttons */
+@media (max-width: 560px) {
+  .bar:has(.update:not([hidden])) .nav,
+  .bar:has(.update:not([hidden])) .section {
+    display: none;
+  }
 }
 
 .spacer {
@@ -105,6 +141,7 @@ button {
   align-items: center;
   gap: 6px;
   height: 24px;
+  min-width: 0;
   max-width: 280px;
   margin-right: 6px;
   padding: 0 11px;
